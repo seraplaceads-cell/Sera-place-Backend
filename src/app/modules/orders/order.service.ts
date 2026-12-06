@@ -314,6 +314,7 @@ const getAllOrders = async ({
         'DELIVERED',
         'CANCELLED',
         'PARTIAL',
+        'BOOKED',
       ];
 
       if (!validStatuses.includes(status)) {
@@ -467,6 +468,7 @@ const getSingleOrder = async (orderId: string) => {
 
 const VALID_ORDER_STATUSES = [
   'PENDING',
+  'BOOKED',
   'SHIPPED',
   'DELIVERED',
   'CANCELLED',
@@ -482,34 +484,79 @@ export const updateOrderStatus = async (
   status: OrderStatus,
 ) => {
   try {
+    // 1. Validate order ID
     if (!orderId) {
       throw new Error('Order ID is required');
     }
 
+    // 2. Validate order status
     if (!VALID_ORDER_STATUSES.includes(status)) {
       throw new Error('Invalid order status');
     }
 
-    const updatedOrder = await prisma.$transaction(async tx => {
-      // 1. Find existing order with items
-      const existingOrder = await tx.order.findUnique({
-        where: {
-          id: orderId,
-        },
-        include: {
-          items: true,
-        },
-      });
-
-      if (!existingOrder) {
-        throw new Error('Order not found');
-      }
-
-      // 2. Same status: no stock changes
-      if (existingOrder.status === status) {
-        return tx.order.findUniqueOrThrow({
+    // 3. Execute transaction
+    const updatedOrder = await prisma.$transaction(
+      async tx => {
+        // Find existing order with items
+        const existingOrder = await tx.order.findUnique({
           where: {
             id: orderId,
+          },
+          include: {
+            items: true,
+          },
+        });
+
+        if (!existingOrder) {
+          throw new Error('Order not found');
+        }
+
+        // Same status: no stock changes
+        if (existingOrder.status === status) {
+          return tx.order.findUniqueOrThrow({
+            where: {
+              id: orderId,
+            },
+            include: {
+              items: true,
+              user: {
+                select: {
+                  id: true,
+                  name: true,
+                  email: true,
+                  phone: true,
+                  avatar: true,
+                },
+              },
+            },
+          });
+        }
+
+        // Prepare stock items
+        const stockItems: StockOrderItem[] = existingOrder.items.map(item => ({
+          productId: item.productId,
+          quantity: item.quantity,
+          size: item.size,
+          color: item.color,
+        }));
+
+        // Cancel order: return stock
+        if (status === 'CANCELLED') {
+          await updateProductStock(tx, stockItems, 'INCREASE');
+        }
+
+        // Reopen cancelled order: decrease stock again
+        if (existingOrder.status === 'CANCELLED' && status !== 'CANCELLED') {
+          await updateProductStock(tx, stockItems, 'DECREASE');
+        }
+
+        // Update order status
+        return tx.order.update({
+          where: {
+            id: orderId,
+          },
+          data: {
+            status,
           },
           include: {
             items: true,
@@ -524,48 +571,12 @@ export const updateOrderStatus = async (
             },
           },
         });
-      }
-
-      // 3. Prepare stock items
-      const stockItems: StockOrderItem[] = existingOrder.items.map(item => ({
-        productId: item.productId,
-        quantity: item.quantity,
-        size: item.size,
-        color: item.color,
-      }));
-
-      // 4. Cancel order: return stock
-      if (status === 'CANCELLED') {
-        await updateProductStock(tx, stockItems, 'INCREASE');
-      }
-
-      // 5. Reopen cancelled order: decrease stock again
-      if (existingOrder.status === 'CANCELLED' && status !== 'CANCELLED') {
-        await updateProductStock(tx, stockItems, 'DECREASE');
-      }
-
-      // 6. Update order status
-      return tx.order.update({
-        where: {
-          id: orderId,
-        },
-        data: {
-          status,
-        },
-        include: {
-          items: true,
-          user: {
-            select: {
-              id: true,
-              name: true,
-              email: true,
-              phone: true,
-              avatar: true,
-            },
-          },
-        },
-      });
-    });
+      },
+      {
+        maxWait: 10000,
+        timeout: 20000,
+      },
+    );
 
     return updatedOrder;
   } catch (error) {

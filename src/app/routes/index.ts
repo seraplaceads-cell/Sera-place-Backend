@@ -16,6 +16,7 @@ import { MonthlyCostRoutes } from '../modules/accounts/monthly-cost/monthly-cost
 import { AnalyticsRoutes } from '../modules/analytics/analytics.route';
 import { DashboardRoutes } from '../modules/dashboard-analytics/dashboard.route';
 import { ReviewRoutes } from '../modules/reviews/review.route';
+import { SteadfastRoutes } from '../modules/steadfast-booking/steadfast.route';
 
 const router = Router();
 
@@ -30,6 +31,7 @@ router.use('/heroes', HeroRoutes);
 router.use('/analytics', AnalyticsRoutes);
 router.use('/dashboard-analytics', DashboardRoutes);
 router.use('/reviews', ReviewRoutes);
+router.use('/steadfast', SteadfastRoutes);
 
 // account api
 router.use('/personal-entries', PersonalEntryRoutes);

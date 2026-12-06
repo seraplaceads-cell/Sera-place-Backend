@@ -18,6 +18,7 @@ enum OrderStatus {
   DELIVERED
   CANCELLED
   PARTIAL 
+  BOOKED
 }
 
 

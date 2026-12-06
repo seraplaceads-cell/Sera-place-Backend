@@ -276,126 +276,135 @@ const getSingleProduct = async (slug: string) => {
 
 // UPDATE PRODUCT
 
+// UPDATE PRODUCT
+
 const updateProduct = async (id: string, payload: Partial<IProduct>) => {
   try {
+    if (!id) {
+      throw new Error('Product ID is required');
+    }
+
     const { category, colorVariants, dimensions, ...rest } = payload;
 
-    const result = await prisma.$transaction(async tx => {
-      // UPDATE BASIC PRODUCT DATA
+    const result = await prisma.$transaction(
+      async tx => {
+        // 1. UPDATE BASIC PRODUCT DATA
 
-      await tx.product.update({
-        where: {
-          id,
-        },
-
-        data: {
-          ...rest,
-
-          ...(dimensions !== undefined
-            ? {
-                dimensions: dimensions
-                  ? ({
-                      ...(dimensions.length !== undefined && {
-                        length: dimensions.length,
-                      }),
-                      ...(dimensions.width !== undefined && {
-                        width: dimensions.width,
-                      }),
-                      ...(dimensions.height !== undefined && {
-                        height: dimensions.height,
-                      }),
-                    } as Prisma.InputJsonValue)
-                  : Prisma.DbNull,
-              }
-            : {}),
-
-          ...(category
-            ? {
-                category: {
-                  connect: {
-                    id: category,
-                  },
-                },
-              }
-            : {}),
-        },
-      });
-
-      // UPDATE COLOR VARIANTS
-
-      if (colorVariants !== undefined) {
-        // Remove old variants.
-        // ProductColorVariant -> ProductSizeVariant
-        // has onDelete: Cascade.
-        await tx.productColorVariant.deleteMany({
+        await tx.product.update({
           where: {
-            productId: id,
+            id,
+          },
+
+          data: {
+            ...rest,
+
+            ...(dimensions !== undefined
+              ? {
+                  dimensions: dimensions
+                    ? ({
+                        ...(dimensions.length !== undefined && {
+                          length: dimensions.length,
+                        }),
+                        ...(dimensions.width !== undefined && {
+                          width: dimensions.width,
+                        }),
+                        ...(dimensions.height !== undefined && {
+                          height: dimensions.height,
+                        }),
+                      } as Prisma.InputJsonValue)
+                    : Prisma.DbNull,
+                }
+              : {}),
+
+            ...(category
+              ? {
+                  category: {
+                    connect: {
+                      id: category,
+                    },
+                  },
+                }
+              : {}),
           },
         });
 
-        // Create new variants
-        if (colorVariants.length > 0) {
-          await tx.productColorVariant.createMany({
-            data: colorVariants.map(color => ({
-              productId: id,
-              color: color.color,
-              image: color.image,
-            })),
-          });
+        // 2. UPDATE COLOR VARIANTS
 
-          // Fetch created colors
-          const createdColors = await tx.productColorVariant.findMany({
+        if (colorVariants !== undefined) {
+          // Delete old color variants
+          await tx.productColorVariant.deleteMany({
             where: {
               productId: id,
             },
-
-            orderBy: {
-              createdAt: 'asc',
-            },
           });
 
-          // Create sizes
-          for (let i = 0; i < colorVariants.length; i++) {
-            const colorInput = colorVariants[i];
-
-            const createdColor = createdColors[i];
-
-            if (!createdColor) continue;
-
-            if (!colorInput.sizes?.length) continue;
-
-            await tx.productSizeVariant.createMany({
-              data: colorInput.sizes.map(size => ({
-                colorVariantId: createdColor.id,
-                size: size.size,
-                price: size.price,
-                specialPrice: size.specialPrice,
-                stock: size.stock ?? 0,
-                sku: size.sku,
+          // Create new color variants
+          if (colorVariants.length > 0) {
+            await tx.productColorVariant.createMany({
+              data: colorVariants.map(color => ({
+                productId: id,
+                color: color.color,
+                image: color.image,
               })),
             });
+
+            // Fetch newly created color variants
+            const createdColors = await tx.productColorVariant.findMany({
+              where: {
+                productId: id,
+              },
+
+              orderBy: {
+                createdAt: 'asc',
+              },
+            });
+
+            // Create sizes for each color
+            for (let i = 0; i < colorVariants.length; i++) {
+              const colorInput = colorVariants[i];
+              const createdColor = createdColors[i];
+
+              if (!createdColor) continue;
+
+              if (!colorInput.sizes?.length) continue;
+
+              await tx.productSizeVariant.createMany({
+                data: colorInput.sizes.map(size => ({
+                  colorVariantId: createdColor.id,
+                  size: size.size,
+                  price: size.price,
+                  specialPrice: size.specialPrice,
+                  stock: size.stock ?? 0,
+                  sku: size.sku,
+                })),
+              });
+            }
           }
         }
-      }
 
-      // RETURN UPDATED PRODUCT
+        // 3. RETURN UPDATED PRODUCT
 
-      return tx.product.findUnique({
-        where: {
-          id,
-        },
+        return tx.product.findUnique({
+          where: {
+            id,
+          },
 
-        include: {
-          category: true,
+          include: {
+            category: true,
 
-          colorVariants: {
-            include: {
-              sizes: true,
+            colorVariants: {
+              include: {
+                sizes: true,
+              },
             },
           },
-        },
-      });
-    });
+        });
+      },
+      {
+        maxWait: 10000,
+        timeout: 30000,
+      },
+    );
 
     return result;
   } catch (error) {
@@ -432,3 +441,132 @@ export const ProductService = {
   updateProduct,
   deleteProduct,
 };
+
+// const updateProduct = async (id: string, payload: Partial<IProduct>) => {
+//   try {
+//     const { category, colorVariants, dimensions, ...rest } = payload;
+
+//     const result = await prisma.$transaction(async tx => {
+//       // UPDATE BASIC PRODUCT DATA
+
+//       await tx.product.update({
+//         where: {
+//           id,
+//         },
+
+//         data: {
+//           ...rest,
+
+//           ...(dimensions !== undefined
+//             ? {
+//                 dimensions: dimensions
+//                   ? ({
+//                       ...(dimensions.length !== undefined && {
+//                         length: dimensions.length,
+//                       }),
+//                       ...(dimensions.width !== undefined && {
+//                         width: dimensions.width,
+//                       }),
+//                       ...(dimensions.height !== undefined && {
+//                         height: dimensions.height,
+//                       }),
+//                     } as Prisma.InputJsonValue)
+//                   : Prisma.DbNull,
+//               }
+//             : {}),
+
+//           ...(category
+//             ? {
+//                 category: {
+//                   connect: {
+//                     id: category,
+//                   },
+//                 },
+//               }
+//             : {}),
+//         },
+//       });
+
+//       // UPDATE COLOR VARIANTS
+
+//       if (colorVariants !== undefined) {
+//         // Remove old variants.
+//         // ProductColorVariant -> ProductSizeVariant
+//         // has onDelete: Cascade.
+//         await tx.productColorVariant.deleteMany({
+//           where: {
+//             productId: id,
+//           },
+//         });
+
+//         // Create new variants
+//         if (colorVariants.length > 0) {
+//           await tx.productColorVariant.createMany({
+//             data: colorVariants.map(color => ({
+//               productId: id,
+//               color: color.color,
+//               image: color.image,
+//             })),
+//           });
+
+//           // Fetch created colors
+//           const createdColors = await tx.productColorVariant.findMany({
+//             where: {
+//               productId: id,
+//             },
+
+//             orderBy: {
+//               createdAt: 'asc',
+//             },
+//           });
+
+//           // Create sizes
+//           for (let i = 0; i < colorVariants.length; i++) {
+//             const colorInput = colorVariants[i];
+
+//             const createdColor = createdColors[i];
+
+//             if (!createdColor) continue;
+
+//             if (!colorInput.sizes?.length) continue;
+
+//             await tx.productSizeVariant.createMany({
+//               data: colorInput.sizes.map(size => ({
+//                 colorVariantId: createdColor.id,
+//                 size: size.size,
+//                 price: size.price,
+//                 specialPrice: size.specialPrice,
+//                 stock: size.stock ?? 0,
+//                 sku: size.sku,
+//               })),
+//             });
+//           }
+//         }
+//       }
+
+//       // RETURN UPDATED PRODUCT
+
+//       return tx.product.findUnique({
+//         where: {
+//           id,
+//         },
+
+//         include: {
+//           category: true,
+
+//           colorVariants: {
+//             include: {
+//               sizes: true,
+//             },
+//           },
+//         },
+//       });
+//     });
+
+//     return result;
+//   } catch (error) {
+//     console.error('UPDATE PRODUCT ERROR:', error);
+
+//     throw new Error('Failed to update product');
+//   }
+// };

@@ -20,6 +20,20 @@ model Order {
   isInsideDhaka   Boolean
   shippingFee     Float       @default(0)
 
+ // Steadfast Courier Information
+  courierName         String?
+  consignmentId       String? @unique
+  trackingCode        String? @unique
+  courierStatus       String?
+  courierBookingState String @default("NOT_BOOKED")
+  courierCreatedAt    DateTime?
+
+  // Stock Management
+stockRestoredAt     DateTime?
+
+// Courier Sync
+courierLastSyncedAt DateTime?
+
   // Relations
   items           OrderItem[]
 
