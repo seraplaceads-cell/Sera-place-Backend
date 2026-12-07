@@ -599,7 +599,7 @@ export const updateOrderStatus = async (
   }
 };
 
-// Update Order
+// UPDATE ORDER
 const updateOrder = async (
   orderId: string,
   payload: Partial<{
@@ -610,13 +610,16 @@ const updateOrder = async (
     address: string;
     note: string | null;
     status: OrderStatus;
+    isInsideDhaka: boolean;
   }>,
 ) => {
   try {
+    // Validate order ID
     if (!orderId) {
       throw new Error('Order ID is required');
     }
 
+    // Validate order status
     if (
       payload.status !== undefined &&
       !VALID_ORDER_STATUSES.includes(payload.status)
@@ -624,93 +627,137 @@ const updateOrder = async (
       throw new Error('Invalid order status');
     }
 
-    const updatedOrder = await prisma.$transaction(async tx => {
-      // Find existing order with items
-      const existingOrder = await tx.order.findUnique({
-        where: {
-          id: orderId,
-        },
-        include: {
-          items: true,
-        },
-      });
+    // TRANSACTION
+    const updatedOrder = await prisma.$transaction(
+      async tx => {
+        // Find existing order
+        const existingOrder = await tx.order.findUnique({
+          where: {
+            id: orderId,
+          },
+          include: {
+            items: true,
+          },
+        });
 
-      if (!existingOrder) {
-        throw new Error('Order not found');
-      }
-
-      const newStatus = payload.status ?? existingOrder.status;
-
-      // Check whether the status actually changed
-      if (newStatus !== existingOrder.status) {
-        const stockItems: StockOrderItem[] = existingOrder.items.map(item => ({
-          productId: item.productId,
-          quantity: item.quantity,
-          size: item.size,
-          color: item.color,
-        }));
-
-        // Order cancelled: return stock
-        if (newStatus === 'CANCELLED') {
-          await updateProductStock(tx, stockItems, 'INCREASE');
+        if (!existingOrder) {
+          throw new Error('Order not found');
         }
 
-        // Cancelled order reopened: decrease stock again
-        if (existingOrder.status === 'CANCELLED' && newStatus !== 'CANCELLED') {
-          await updateProductStock(tx, stockItems, 'DECREASE');
+        // Determine new status
+        const newStatus = payload.status ?? existingOrder.status;
+
+        // STOCK MANAGEMENT
+        if (newStatus !== existingOrder.status) {
+          const stockItems: StockOrderItem[] = existingOrder.items.map(
+            item => ({
+              productId: item.productId,
+              quantity: item.quantity,
+              size: item.size,
+              color: item.color,
+            }),
+          );
+
+          // Cancel order: Increase stock
+          if (newStatus === 'CANCELLED') {
+            await updateProductStock(tx, stockItems, 'INCREASE');
+          }
+
+          // Reopen cancelled order: Decrease stock
+          if (
+            existingOrder.status === 'CANCELLED' &&
+            newStatus !== 'CANCELLED'
+          ) {
+            await updateProductStock(tx, stockItems, 'DECREASE');
+          }
         }
-      }
 
-      // Update order details
-      return tx.order.update({
-        where: {
-          id: orderId,
-        },
+        // DELIVERY LOCATION
+        const isLocationChanged =
+          payload.isInsideDhaka !== undefined &&
+          payload.isInsideDhaka !== existingOrder.isInsideDhaka;
 
-        data: {
-          ...(payload.name !== undefined && {
-            name: payload.name,
-          }),
+        // SHIPPING FEE
+        const shippingFee = isLocationChanged
+          ? payload.isInsideDhaka
+            ? 90
+            : 130
+          : existingOrder.shippingFee;
 
-          ...(payload.phone !== undefined && {
-            phone: payload.phone,
-          }),
+        // CALCULATE TOTAL
+        const subtotal = existingOrder.total - existingOrder.shippingFee;
 
-          ...(payload.district !== undefined && {
-            district: payload.district,
-          }),
+        const total = isLocationChanged
+          ? subtotal + shippingFee
+          : existingOrder.total;
 
-          ...(payload.thana !== undefined && {
-            thana: payload.thana,
-          }),
+        // UPDATE ORDER
+        const result = await tx.order.update({
+          where: {
+            id: orderId,
+          },
 
-          ...(payload.address !== undefined && {
-            address: payload.address,
-          }),
+          data: {
+            ...(payload.name !== undefined && {
+              name: payload.name,
+            }),
 
-          ...(payload.note !== undefined && {
-            note: payload.note,
-          }),
+            ...(payload.phone !== undefined && {
+              phone: payload.phone,
+            }),
 
-          ...(payload.status !== undefined && {
-            status: payload.status,
-          }),
-        },
+            ...(payload.district !== undefined && {
+              district: payload.district,
+            }),
 
-        include: {
-          items: true,
-          user: {
-            select: {
-              id: true,
-              name: true,
-              email: true,
-              phone: true,
-              avatar: true,
+            ...(payload.thana !== undefined && {
+              thana: payload.thana,
+            }),
+
+            ...(payload.address !== undefined && {
+              address: payload.address,
+            }),
+
+            ...(payload.note !== undefined && {
+              note: payload.note,
+            }),
+
+            ...(payload.status !== undefined && {
+              status: payload.status,
+            }),
+
+            // Update delivery location and charges
+            ...(isLocationChanged && {
+              isInsideDhaka: payload.isInsideDhaka!,
+              shippingFee,
+              total,
+            }),
+          },
+
+          include: {
+            items: true,
+
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                phone: true,
+                avatar: true,
+              },
             },
           },
-        },
-      });
-    });
+        });
+
+        return result;
+      },
+
+      // TRANSACTION CONFIGURATION
+      {
+        maxWait: 10000,
+        timeout: 20000,
+      },
+    );
 
     return updatedOrder;
   } catch (error) {

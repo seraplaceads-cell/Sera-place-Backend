@@ -90,12 +90,24 @@ const createSteadfastParcel = async (orderId: string) => {
 
   try {
     const itemDescription = order.items
-      .map(item => `${item.name} x ${item.quantity}`)
-      .join(', ');
+      .map(item => {
+        const productName = item.name.split('\n')[0].slice(0, 30);
 
-    const codAmount = order.items.reduce((total, item) => {
-      return total + Number(item.price) * item.quantity;
-    }, 0);
+        const details = [
+          item.size ? `Size: ${item.size}` : null,
+          item.color ? `Color: ${item.color}` : null,
+        ]
+          .filter(Boolean)
+          .join(', ');
+
+        return `${productName} (${details || 'No variant'}) x ${item.quantity}`;
+      })
+      .join(' | ');
+
+    const codAmount =
+      order.items.reduce((total, item) => {
+        return total + Number(item.price) * item.quantity;
+      }, 0) + Number(order.shippingFee || 0);
 
     const result = await steadfastRequest<any>('/create_order', {
       method: 'POST',

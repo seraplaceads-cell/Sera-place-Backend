@@ -1785,74 +1785,94 @@ var updateOrder = async (orderId, payload) => {
     if (payload.status !== void 0 && !VALID_ORDER_STATUSES.includes(payload.status)) {
       throw new Error("Invalid order status");
     }
-    const updatedOrder = await prisma.$transaction(async (tx) => {
-      const existingOrder = await tx.order.findUnique({
-        where: {
-          id: orderId
-        },
-        include: {
-          items: true
-        }
-      });
-      if (!existingOrder) {
-        throw new Error("Order not found");
-      }
-      const newStatus = payload.status ?? existingOrder.status;
-      if (newStatus !== existingOrder.status) {
-        const stockItems = existingOrder.items.map((item) => ({
-          productId: item.productId,
-          quantity: item.quantity,
-          size: item.size,
-          color: item.color
-        }));
-        if (newStatus === "CANCELLED") {
-          await updateProductStock(tx, stockItems, "INCREASE");
-        }
-        if (existingOrder.status === "CANCELLED" && newStatus !== "CANCELLED") {
-          await updateProductStock(tx, stockItems, "DECREASE");
-        }
-      }
-      return tx.order.update({
-        where: {
-          id: orderId
-        },
-        data: {
-          ...payload.name !== void 0 && {
-            name: payload.name
+    const updatedOrder = await prisma.$transaction(
+      async (tx) => {
+        const existingOrder = await tx.order.findUnique({
+          where: {
+            id: orderId
           },
-          ...payload.phone !== void 0 && {
-            phone: payload.phone
-          },
-          ...payload.district !== void 0 && {
-            district: payload.district
-          },
-          ...payload.thana !== void 0 && {
-            thana: payload.thana
-          },
-          ...payload.address !== void 0 && {
-            address: payload.address
-          },
-          ...payload.note !== void 0 && {
-            note: payload.note
-          },
-          ...payload.status !== void 0 && {
-            status: payload.status
+          include: {
+            items: true
           }
-        },
-        include: {
-          items: true,
-          user: {
-            select: {
-              id: true,
-              name: true,
-              email: true,
-              phone: true,
-              avatar: true
+        });
+        if (!existingOrder) {
+          throw new Error("Order not found");
+        }
+        const newStatus = payload.status ?? existingOrder.status;
+        if (newStatus !== existingOrder.status) {
+          const stockItems = existingOrder.items.map(
+            (item) => ({
+              productId: item.productId,
+              quantity: item.quantity,
+              size: item.size,
+              color: item.color
+            })
+          );
+          if (newStatus === "CANCELLED") {
+            await updateProductStock(tx, stockItems, "INCREASE");
+          }
+          if (existingOrder.status === "CANCELLED" && newStatus !== "CANCELLED") {
+            await updateProductStock(tx, stockItems, "DECREASE");
+          }
+        }
+        const isLocationChanged = payload.isInsideDhaka !== void 0 && payload.isInsideDhaka !== existingOrder.isInsideDhaka;
+        const shippingFee = isLocationChanged ? payload.isInsideDhaka ? 90 : 130 : existingOrder.shippingFee;
+        const subtotal = existingOrder.total - existingOrder.shippingFee;
+        const total = isLocationChanged ? subtotal + shippingFee : existingOrder.total;
+        const result = await tx.order.update({
+          where: {
+            id: orderId
+          },
+          data: {
+            ...payload.name !== void 0 && {
+              name: payload.name
+            },
+            ...payload.phone !== void 0 && {
+              phone: payload.phone
+            },
+            ...payload.district !== void 0 && {
+              district: payload.district
+            },
+            ...payload.thana !== void 0 && {
+              thana: payload.thana
+            },
+            ...payload.address !== void 0 && {
+              address: payload.address
+            },
+            ...payload.note !== void 0 && {
+              note: payload.note
+            },
+            ...payload.status !== void 0 && {
+              status: payload.status
+            },
+            // Update delivery location and charges
+            ...isLocationChanged && {
+              isInsideDhaka: payload.isInsideDhaka,
+              shippingFee,
+              total
+            }
+          },
+          include: {
+            items: true,
+            user: {
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                phone: true,
+                avatar: true
+              }
             }
           }
-        }
-      });
-    });
+        });
+        return result;
+      },
+      // TRANSACTION CONFIGURATION
+      {
+        maxWait: 1e4,
+        timeout: 2e4
+      }
+    );
     return updatedOrder;
   } catch (error) {
     console.error("Update order error:", error);
@@ -6605,10 +6625,17 @@ var createSteadfastParcel = async (orderId) => {
     throw new Error("Order booking is already processing or completed");
   }
   try {
-    const itemDescription = order.items.map((item) => `${item.name} x ${item.quantity}`).join(", ");
+    const itemDescription = order.items.map((item) => {
+      const productName = item.name.split("\n")[0].slice(0, 30);
+      const details = [
+        item.size ? `Size: ${item.size}` : null,
+        item.color ? `Color: ${item.color}` : null
+      ].filter(Boolean).join(", ");
+      return `${productName} (${details || "No variant"}) x ${item.quantity}`;
+    }).join(" | ");
     const codAmount = order.items.reduce((total, item) => {
       return total + Number(item.price) * item.quantity;
-    }, 0);
+    }, 0) + Number(order.shippingFee || 0);
     const result = await steadfastRequest("/create_order", {
       method: "POST",
       body: JSON.stringify({
